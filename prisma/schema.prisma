@@ -1,0 +1,116 @@
+// Prisma Schema —— 旅迹
+// 本地开发默认 SQLite；切换 MySQL/PostgreSQL 时改 provider + .env 的 DATABASE_URL 即可
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// 城市（含经纬度，用于"当前定位 -> 最近城市"推荐）
+model City {
+  id        Int      @id @default(autoincrement())
+  name      String
+  province  String
+  code      String   @unique // 行政区划代码
+  pinyin    String?
+  lat       Float
+  lng       Float
+  heat      Int      @default(0) // 城市热度，城市列表排序用
+  isHot     Boolean  @default(false) // 是否热门城市
+  createdAt DateTime @default(now())
+  spots     ScenicSpot[]
+
+  @@index([province])
+}
+
+/// 景点（原始推荐数据 + 运营字段）
+model ScenicSpot {
+  id         Int      @id @default(autoincrement())
+  name       String
+  cityId     Int
+  address    String   @default("")
+  lat        Float
+  lng        Float
+  level      String? // 5A / 4A / 3A
+  category   String? // 山水 / 古镇 / 海岛 / 城市地标 ...
+  cover      String   @default("")
+  images     String   @default("[]") // JSON 数组字符串
+  tags       String   @default("[]") // JSON 数组字符串
+  intro      String   @default("")
+  ticket     String? // "免费" / "60元起"
+  openTime   String?
+  heat       Int      @default(0) // 综合热度分（浏览 + 分享加权）
+  viewCount  Int      @default(0)
+  shareCount Int      @default(0) // 冗余计数字段，避免列表页 join 聚合
+  status     Int      @default(1) // 1 在线 0 下线
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  city       City     @relation(fields: [cityId], references: [id])
+  shares     Share[]
+
+  @@index([cityId])
+  @@index([heat])
+  @@index([status, heat])
+}
+
+/// 用户（小程序 openid 体系）
+model User {
+  id           Int       @id @default(autoincrement())
+  openid       String    @unique
+  phone        String?   @unique // 微信绑定的手机号（getPhoneNumber 授权后写入）
+  phoneBoundAt DateTime? // 手机号绑定时间
+  nickname     String    @default("旅行者")
+  avatar       String    @default("")
+  createdAt    DateTime  @default(now())
+  shares       Share[]
+  likes        ShareLike[]
+}
+
+/// 后台管理员（与小程序用户完全隔离，独立账号体系）
+model AdminUser {
+  id          Int       @id @default(autoincrement())
+  username    String    @unique
+  password    String // scrypt 哈希，格式 salt:hash
+  nickname    String    @default("管理员")
+  role        String    @default("admin") // admin 超级管理员 / operator 运营
+  status      Int       @default(1) // 1 启用 0 禁用
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+/// 驴友分享
+model Share {
+  id         Int         @id @default(autoincrement())
+  spotId     Int
+  userId     Int
+  content    String
+  images     String      @default("[]") // JSON 数组字符串
+  likeCount  Int         @default(0)
+  heat       Int         @default(0) // 热度分：点赞 * 3 + 时间衰减
+  status     Int         @default(1) // 1 展示 0 隐藏
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  spot       ScenicSpot  @relation(fields: [spotId], references: [id])
+  user       User        @relation(fields: [userId], references: [id])
+  likes      ShareLike[]
+
+  @@index([spotId, heat])
+  @@index([spotId, createdAt])
+}
+
+/// 点赞关系（去重）
+model ShareLike {
+  id        Int      @id @default(autoincrement())
+  shareId   Int
+  userId    Int
+  createdAt DateTime @default(now())
+  share     Share    @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([shareId, userId])
+  @@index([userId])
+}
